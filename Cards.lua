@@ -26,6 +26,7 @@ local anchor, mover
 local active = {} -- newest first
 local pool = {}
 local unlocked = false
+local moving = false
 
 ---------------------------------------------------------------------------
 -- Helpers
@@ -612,6 +613,9 @@ function Cards.Push(data)
     if not anchor or not ns.db.enabled then
         return
     end
+    if #active == 0 then
+        Cards.Reanchor()
+    end
     local card, index = FindByKey(data.key)
     local old = card and card.data
     if card then
@@ -838,8 +842,52 @@ end
 ---------------------------------------------------------------------------
 -- Anchor and mover
 
+-- Offhand (dual-screen addon) spans the game window over several monitors and draws the game
+-- view ("Mainhand") on only part of it. While it does, the saved position is relative to that
+-- game view instead of the whole UIParent, so the default TOP/TOP stays centered above it.
+local POINT_FACTORS = {
+    TOPLEFT = { 0, 1 }, TOP = { 0.5, 1 }, TOPRIGHT = { 1, 1 },
+    LEFT = { 0, 0.5 }, CENTER = { 0.5, 0.5 }, RIGHT = { 1, 0.5 },
+    BOTTOMLEFT = { 0, 0 }, BOTTOM = { 0.5, 0 }, BOTTOMRIGHT = { 1, 0 },
+}
+
+-- Offhand's game view (left, bottom, width, height in UIParent coordinates) while it spans the
+-- window, else nil. Offhand has no public API for it; Offhand.Viewport:GetMetrics() is the
+-- source its own HUD placement uses.
+local function GetMainhandRect()
+    local offhand = _G.Offhand
+    local viewport = type(offhand) == "table" and offhand.Viewport
+    if type(viewport) ~= "table" or type(viewport.GetMetrics) ~= "function"
+        or type(offhand.db) ~= "table" or not offhand.db.enabled then
+        return nil
+    end
+    local ok, m = pcall(viewport.GetMetrics, viewport)
+    if not ok or type(m) ~= "table" or not m.isSpanned then
+        return nil
+    end
+    local left, bottom = tonumber(m.gameLeft), tonumber(m.gameBottom)
+    local width, height = tonumber(m.gameWidth), tonumber(m.gameHeight)
+    if not (left and bottom and width and height) or width <= 0 or height <= 0 then
+        return nil
+    end
+    return left, bottom, width, height
+end
+
+-- The UIParent coordinates of a frame point (TOP, BOTTOMLEFT, ...) of a rectangle.
+local function RectPoint(point, left, bottom, width, height)
+    local f = POINT_FACTORS[point] or POINT_FACTORS.CENTER
+    return left + width * f[1], bottom + height * f[2]
+end
+
 local function SavePosition()
     local point, _, relativePoint, x, y = anchor:GetPoint(1)
+    local left, bottom, width, height = GetMainhandRect()
+    if left then
+        -- After a drag the point is relative to UIParent; store it relative to the game view.
+        local px, py = RectPoint(relativePoint, 0, 0, UIParent:GetWidth(), UIParent:GetHeight())
+        local gx, gy = RectPoint(relativePoint, left, bottom, width, height)
+        x, y = px + x - gx, py + y - gy
+    end
     local db = ns.db
     db.point, db.relativePoint, db.x, db.y = point, relativePoint, floor(x + 0.5), floor(y + 0.5)
 end
@@ -849,7 +897,21 @@ local function PlaceAnchor()
     local m = Cards.Metrics()
     anchor:SetSize(m.width * db.scale, m.height * db.scale)
     anchor:ClearAllPoints()
-    anchor:SetPoint(db.point, UIParent, db.relativePoint, db.x, db.y)
+    local left, bottom, width, height = GetMainhandRect()
+    if left then
+        local gx, gy = RectPoint(db.relativePoint, left, bottom, width, height)
+        anchor:SetPoint(db.point, UIParent, "BOTTOMLEFT", gx + db.x, gy + db.y)
+    else
+        anchor:SetPoint(db.point, UIParent, db.relativePoint, db.x, db.y)
+    end
+end
+
+-- Offhand can span the window, or change its layout and the UI scale, after login. Place the
+-- anchor again before a card shows and after display changes.
+function Cards.Reanchor()
+    if anchor and not moving then
+        PlaceAnchor()
+    end
 end
 
 local function CreateMover()
@@ -868,9 +930,11 @@ local function CreateMover()
     mover.hint:SetPoint("TOP", mover, "CENTER", 0, -3)
     mover.hint:SetText(L.MOVER_HINT)
     mover:SetScript("OnDragStart", function()
+        moving = true
         anchor:StartMoving()
     end)
     mover:SetScript("OnDragStop", function()
+        moving = false
         anchor:StopMovingOrSizing()
         if anchor.SetUserPlaced then
             anchor:SetUserPlaced(false)
@@ -903,6 +967,7 @@ end
 
 function Cards.SetUnlocked(value)
     unlocked = value and true or false
+    Cards.Reanchor()
     StyleMover()
     mover:SetShown(unlocked)
 end
@@ -958,4 +1023,14 @@ function Cards.Init()
     CreateMover()
     PlaceAnchor()
     StyleMover()
+
+    local watcher = CreateFrame("Frame")
+    watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+    watcher:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    watcher:RegisterEvent("UI_SCALE_CHANGED")
+    watcher:SetScript("OnEvent", function()
+        -- Offhand applies its layout in timers of its own after these events.
+        C_Timer.After(1, Cards.Reanchor)
+        C_Timer.After(4, Cards.Reanchor)
+    end)
 end

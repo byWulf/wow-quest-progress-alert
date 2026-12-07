@@ -9,6 +9,7 @@ Turns the small yellow quest progress text at the top of the screen ("Glowing Cr
 - **Sounds** for progress, completed objectives and completed quests, each selectable or off.
 - **Real icons:** collected items show their own icon. Kill objectives show the **head of the enemy**: the addon remembers every enemy you see (target, mouseover, nameplates, targets of your group) for the session, so it also works when a group member made the kill. Unknown enemies get a skull.
 - **Questie (optional):** with [Questie](https://www.curseforge.com/wow/addons/questie) installed, the item icon shows right away even for the very first item, and objectives like "Murlocs slain" find the right enemies.
+- **Offhand (optional):** when [Offhand](https://offhandwow.com/) spreads the game window over several monitors, the position is relative to the game view (Mainhand), so the popups stay centered above it.
 
 ## Supported game versions
 
